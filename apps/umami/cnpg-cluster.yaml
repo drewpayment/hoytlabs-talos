@@ -1,0 +1,56 @@
+# Umami's PostgreSQL, managed by the CloudNativePG operator
+# (infrastructure/controllers/cloudnative-pg), same pattern as atlas-db.
+#
+# CNPG generates the `umami-db-app` Secret in this namespace: owner role
+# `umami`, key `uri` is the app's DATABASE_URL
+# (postgresql://umami:<pw>@umami-db-rw:5432/umami). CNPG initdb creates
+# database `umami` owned by role `umami`. Umami's image runs
+# `prisma migrate deploy` on container start as that role - no superuser
+# needed.
+#
+# Single instance and 5Gi: one client site without session replay generates
+# very little data, and free homelab storage is tight. Trade-off: the single
+# PV is pinned to the node it was created on (openebs-hostpath-retain) and
+# there is no replica to fail over to - losing that node means Umami is down
+# until it comes back. Bump instances to 2 + enablePodAntiAffinity (as atlas
+# does) if that becomes unacceptable.
+#
+# Image pinned to the trixie variant (see atlas/cnpg-cluster.yaml for why the
+# bare tag is avoided: collation/ICU stability).
+#
+# Prune=false,Delete=false: if this ever leaves git, ArgoCD must not cascade
+# the delete through CNPG ownerReferences into the PVCs. Delete by hand only
+# when intended.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: umami-db
+  namespace: umami
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11-standard-trixie
+
+  bootstrap:
+    initdb:
+      database: umami
+      owner: umami
+
+  enableSuperuserAccess: false
+
+  storage:
+    size: 5Gi
+    storageClass: openebs-hostpath-retain
+
+  postgresql:
+    parameters:
+      max_connections: "100"
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

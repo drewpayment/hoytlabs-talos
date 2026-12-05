@@ -1,0 +1,103 @@
+# Umami v2 (upstream, Postgres build) - privacy-first web analytics.
+# https://github.com/umami-software/umami, image ghcr.io/umami-software/umami.
+#
+# Dashboard AND ingest share the public hostname umami.hoytlabs.app (via
+# cloudflared's *.hoytlabs.app wildcard -> gateway-external). The client's site
+# on Vercel loads /script.js and POSTs /api/send from real visitors' browsers,
+# so the route must be public. The dashboard behind it is login-protected
+# (default admin/umami - change on first login). If the API surface on a public
+# host becomes a concern, split ingest onto its own exact-path-only route like
+# mitchross/talos-argocd-proxmox does (ingest host public, dashboard internal).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: umami
+  namespace: umami
+  labels:
+    app: umami
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  # Stop the old pod before the new one starts: the image runs
+  # `prisma migrate deploy` on startup, and two overlapping migrations against
+  # one database is how these rollouts break. (Same reasoning as upstream's
+  # single-replica self-host guidance.)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: umami
+  template:
+    metadata:
+      labels:
+        app: umami
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: umami
+          # Pinned to the v2 line; bump deliberately (migrations run on start).
+          image: ghcr.io/umami-software/umami:postgresql-v2.16.0
+          securityContext:
+            runAsUser: 1001 # `nextjs` in the official image
+            runAsGroup: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            # Full URI (postgresql://umami:<pw>@umami-db-rw:5432/umami) from the
+            # CNPG-generated app secret.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: umami-db-app
+                  key: uri
+            - name: APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: umami-secret
+                  key: APP_SECRET
+            - name: DISABLE_TELEMETRY
+              value: "1"
+            - name: DISABLE_UPDATES
+              value: "1"
+            # Visitor IPs arrive via Cloudflare tunnel; Umami reads
+            # cf-connecting-ip before x-forwarded-for, so no CLIENT_IP_HEADER
+            # override is needed.
+          startupProbe:
+            # Migrations run before the server starts, so start slow.
+            httpGet:
+              path: /api/heartbeat
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
