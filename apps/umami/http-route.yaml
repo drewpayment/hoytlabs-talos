@@ -1,0 +1,26 @@
+# Public hostname: real visitors' browsers on the client's Vercel site must be
+# able to load /script.js and POST /api/send. cloudflared already routes the
+# *.hoytlabs.app wildcard to gateway-external, and cert-hoytlabs is a wildcard
+# cert, so no cloudflared changes are needed for a new subdomain.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: umami
+  namespace: umami
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: umami.hoytlabs.app
+spec:
+  parentRefs:
+    - name: gateway-external
+      namespace: gateway
+  hostnames:
+    - umami.hoytlabs.app
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: umami
+          port: 3000
+          weight: 1
