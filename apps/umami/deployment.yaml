@@ -41,8 +41,10 @@ spec:
           type: RuntimeDefault
       containers:
         - name: umami
-          # Pinned to the v2 line; bump deliberately (migrations run on start).
-          image: ghcr.io/umami-software/umami:postgresql-v2.16.0
+          # Pinned to the v2 line by tag AND digest; bump deliberately
+          # (migrations run on start). NOTE: upstream tags are v2.16-style,
+          # there is no v2.16.0 patch tag.
+          image: ghcr.io/umami-software/umami:postgresql-v2.16@sha256:3ac884f53b793b51e70b52386d39a85724d9a425a299bacd7d35ade352462df8
           securityContext:
             runAsUser: 1001 # `nextjs` in the official image
             runAsGroup: 1000
